@@ -14,6 +14,11 @@
   let posts = [];
   let session = null;
   let profileName = '';
+  let accountSuspended = false;
+  let guardianAiAvailable = true;
+  let keywordsManuallyEdited = false;
+  let previewObjectUrl = '';
+  let previewRequestId = 0;
   let activeFormType = 'lost';
   let editingPost = null;
   let pendingFormType = null;
@@ -436,7 +441,77 @@
     }
   }
 
+  function parseItemAnalysis(description) {
+    const marker = '\n\n[물건 분석]\n';
+    const source = String(description || '');
+    const markerIndex = source.lastIndexOf(marker);
+    const visibleDescription = markerIndex < 0 ? source : source.slice(0, markerIndex);
+    const analysisText = markerIndex < 0 ? '' : source.slice(markerIndex + marker.length);
+    const valueFor = (label) => analysisText.split('\n').find((line) => line.startsWith(`${label}:`))?.slice(label.length + 1).trim() || '';
+    return {
+      description: visibleDescription,
+      itemObjectType: valueFor('종류'),
+      itemColor: valueFor('색상'),
+      itemTraits: valueFor('특징').split(',').map((value) => value.trim()).filter(Boolean),
+      itemKeywords: valueFor('검색 키워드')
+    };
+  }
+
+  function composeItemDescription(description, details) {
+    const base = String(description || '').split('\n\n[물건 분석]\n')[0].trim();
+    const analysis = [
+      `종류: ${details.objectType}`,
+      `색상: ${details.color}`,
+      `특징: ${details.traits.join(', ')}`,
+      `검색 키워드: ${details.keywords}`
+    ].join('\n');
+    return [base, `[물건 분석]\n${analysis}`].filter(Boolean).join('\n\n');
+  }
+
+  function selectedItemTraits() {
+    const selected = [...form.querySelectorAll('input[name="item_trait"]:checked')].map((input) => input.value);
+    const custom = form.elements.trait_custom.value.split(/[,，]/).map((value) => value.trim()).filter(Boolean);
+    return [...new Set([...selected, ...custom])];
+  }
+
+  function updateItemKeywords(force = false) {
+    if (keywordsManuallyEdited && !force) return;
+    const selectedType = form.elements.kind.value ? form.elements.kind.selectedOptions[0]?.textContent.trim() || '' : '';
+    const parts = [form.elements.title.value.trim(), selectedType, form.elements.item_color.value,
+      ...selectedItemTraits()].filter((part) => part && part !== '기타');
+    form.elements.item_keywords.value = [...new Set(parts)].join(' ').slice(0, 180);
+    if (force) keywordsManuallyEdited = false;
+  }
+
+  function clearImagePreview() {
+    previewRequestId += 1;
+    if (previewObjectUrl) URL.revokeObjectURL(previewObjectUrl);
+    previewObjectUrl = '';
+    const preview = document.querySelector('#item-image-preview');
+    const image = document.querySelector('#item-image-preview-image');
+    preview.hidden = true;
+    image.removeAttribute('src');
+  }
+
+  async function updateImagePreview(file) {
+    clearImagePreview();
+    if (!file) return;
+    if (!IMAGE_TYPES.has(file.type)) return showToast('JPG, PNG, WEBP 사진만 미리 볼 수 있어요.');
+    if (file.size > MAX_IMAGE_SIZE) return showToast('사진은 5MB 이하로 선택해 주세요.');
+    const requestId = previewRequestId;
+    try {
+      const processed = await makeBlurredImage(file, true);
+      if (requestId !== previewRequestId || form.elements.image.files?.[0] !== file) return;
+      previewObjectUrl = URL.createObjectURL(processed);
+      document.querySelector('#item-image-preview-image').src = previewObjectUrl;
+      document.querySelector('#item-image-preview').hidden = false;
+    } catch (error) {
+      showToast(error.message || '사진 미리보기를 만들지 못했어요.');
+    }
+  }
+
   function normalizePost(row) {
+    const analysis = parseItemAnalysis(row.description);
     return {
       id: row.id,
       ownerId: row.user_id,
@@ -446,9 +521,14 @@
       kind: row.category,
       date: row.item_date,
       place: row.location,
-      description: row.description || '',
+      description: analysis.description,
+      itemObjectType: analysis.itemObjectType,
+      itemColor: analysis.itemColor,
+      itemTraits: analysis.itemTraits,
+      itemKeywords: analysis.itemKeywords,
       imageUrl: row.image_url || '',
       verificationQuestion: row.verification_question || '',
+      aiSummary: row.ai_summary || '',
       createdAt: row.created_at
     };
   }
@@ -468,7 +548,8 @@
     const term = keyword.value.trim().toLocaleLowerCase('ko');
     const type = document.querySelector('input[name="post-type"]:checked').value;
     return posts.filter((post) => {
-      const searchable = [post.title, post.description, post.place, post.kind]
+      const searchable = [post.title, post.description, post.place, post.kind, post.itemObjectType,
+        post.itemColor, post.itemTraits?.join(' '), post.itemKeywords]
         .some((part) => String(part || '').toLocaleLowerCase('ko').includes(term));
       return (!term || searchable) && (kindFilter.value === 'all' || post.kind === kindFilter.value) &&
         (placeFilter.value === 'all' || post.place === placeFilter.value) &&
@@ -520,10 +601,18 @@
     resultSummary.textContent = '소식을 불러오는 중이에요.';
     const rows = [];
     const pageSize = 500;
-    for (let offset = 0; ; offset += pageSize) {
-      const { data, error } = await client.from('items')
-        .select('id,user_id,item_type,status,title,description,category,location,item_date,image_url,verification_question,created_at')
+    let selectFields = 'id,user_id,item_type,status,title,description,category,location,item_date,image_url,verification_question,ai_summary,created_at';
+    let offset = 0;
+    for (;;) {
+      const { data, error } = await client.from('items').select(selectFields)
         .order('created_at', { ascending: false }).range(offset, offset + pageSize - 1);
+      if (error && selectFields.includes('ai_summary') && /ai_summary.*does not exist/i.test(error.message)) {
+        guardianAiAvailable = false;
+        selectFields = selectFields.replace(',ai_summary', '');
+        rows.length = 0;
+        offset = 0;
+        continue;
+      }
       if (error) {
         backendAvailable = false;
         syncAccountControls();
@@ -534,6 +623,7 @@
       }
       rows.push(...(data || []));
       if (!data || data.length < pageSize) break;
+      offset += pageSize;
     }
     backendAvailable = true;
     syncAccountControls();
@@ -543,10 +633,12 @@
 
   async function loadProfile() {
     profileName = '';
+    accountSuspended = false;
     if (client && session?.user?.id) {
-      const { data } = await client.from('profiles').select('display_name')
+      const { data } = await client.from('profiles').select('display_name,is_suspended')
         .eq('id', session.user.id).maybeSingle();
       profileName = data?.display_name || session.user.user_metadata?.display_name || '';
+      accountSuspended = Boolean(data?.is_suspended);
     }
     syncAccountControls();
   }
@@ -617,11 +709,15 @@
       return;
     }
     editingPost = null;
+    form.elements.kind.querySelectorAll('[data-legacy-option]').forEach((option) => option.remove());
     form.reset();
+    clearImagePreview();
+    keywordsManuallyEdited = false;
     form.elements.verification_answer.required = true;
     form.elements.verification_answer.placeholder = '정답은 게시글에 공개되지 않아요.';
     document.querySelector('#gps-status').textContent = 'GPS는 선택사항이며 장소를 직접 입력할 수도 있어요.';
     dateField.value = todayISO();
+    updateItemKeywords(true);
     document.querySelector('#char-count').textContent = '0';
     document.querySelector('#form-save-note').textContent = '등록한 내용은 Supabase에 안전하게 저장됩니다.';
     document.querySelector('#submit-post').innerHTML = '소식 등록하기 <span aria-hidden="true">↗</span>';
@@ -635,12 +731,30 @@
     if (!session || post.ownerId !== session.user.id) return;
     editingPost = post;
     form.reset();
+    clearImagePreview();
+    keywordsManuallyEdited = false;
     setFormType(post.type);
     form.elements.title.value = post.title;
+    if (![...form.elements.kind.options].some((option) => option.value === post.kind)) {
+      const legacyOption = new Option(post.kind, post.kind);
+      legacyOption.dataset.legacyOption = 'true';
+      form.elements.kind.add(legacyOption);
+    }
     form.elements.kind.value = post.kind;
     form.elements.date.value = post.date;
     form.elements.place.value = post.place;
     form.elements.description.value = post.description;
+    form.elements.item_color.value = post.itemColor;
+    const traitOptions = [...form.querySelectorAll('input[name="item_trait"]')];
+    traitOptions.forEach((input) => { input.checked = post.itemTraits.includes(input.value); });
+    form.elements.trait_custom.value = post.itemTraits.filter((trait) => !traitOptions.some((input) => input.value === trait)).join(', ');
+    form.elements.item_keywords.value = post.itemKeywords;
+    if (post.itemKeywords) keywordsManuallyEdited = true;
+    else updateItemKeywords(true);
+    if (post.imageUrl) {
+      document.querySelector('#item-image-preview-image').src = post.imageUrl;
+      document.querySelector('#item-image-preview').hidden = false;
+    }
     form.elements.verification_question.value = post.verificationQuestion;
     form.elements.verification_answer.required = false;
     form.elements.verification_answer.placeholder = '확인 답변을 바꾸려면 새 답을 입력해 주세요.';
@@ -696,12 +810,16 @@
     const image = post.imageUrl
       ? `<img class="detail-image" src="${escapeHTML(post.imageUrl)}" alt="블러·흑백 처리된 ${escapeHTML(post.title)} 사진">` : '';
     const ownActions = session?.user?.id === post.ownerId
-      ? '<button class="button button-outline" type="button" data-open-my-posts>내 게시물 관리</button>' : '';
+      ? `<button class="button button-outline" type="button" data-open-my-posts>내 게시물 관리</button>${guardianAiAvailable ? `<button class="button button-outline" type="button" data-guardian-ai="${escapeHTML(post.id)}">지킴이 AI 특징 요약</button>` : ''}` : '';
+    const aiSummary = post.aiSummary
+      ? `<section class="claim-box"><h4>지킴이 AI 특징 요약</h4><p>${escapeHTML(post.aiSummary)}</p></section>`
+      : (guardianAiAvailable && session?.user?.id === post.ownerId ? '<p class="guardian-hint">사진과 게시글을 분석해 특징 요약을 만들 수 있어요.</p>' : '');
     document.querySelector('#detail-content').innerHTML = `${image}
       <div class="detail-badges">${typeBadge(post)}<span class="kind-badge">${escapeHTML(post.kind)}</span></div>
       <h3 class="detail-title">${escapeHTML(post.title)}</h3>
       <div class="detail-meta"><div><span>장소</span>${escapeHTML(post.place)}</div><div><span>날짜</span>${prettyDate(post.date)}</div><div><span>상태</span>${post.status === 'returned' ? '반환 완료' : '진행 중'}</div><div><span>유형</span>${post.type === 'lost' ? '분실' : '습득'}</div></div>
       <p class="detail-description">${escapeHTML(post.description || '추가 설명이 없습니다.')}</p>
+      ${aiSummary}
       ${ownActions || post.status !== 'open' ? '' : `<section class="claim-box"><h4>물건 확인하기</h4><p>${escapeHTML(post.verificationQuestion || '게시자가 확인 질문을 등록하지 않았어요.')}</p>${post.verificationQuestion ? `<form id="claim-answer-form" data-item-id="${escapeHTML(post.id)}"><label class="field"><span>답변</span><input name="answer" required maxlength="120" autocomplete="off" placeholder="물건의 특징을 입력해 주세요."></label><button class="button button-dark" type="submit">답변 확인</button></form><div id="claim-result" aria-live="polite"></div>` : ''}</section>`}
       <div class="detail-actions"><button class="button button-outline" type="button" data-share-id="${escapeHTML(post.id)}">공유</button>${ownActions}</div>`;
     detailDialog.showModal();
@@ -723,12 +841,19 @@
       });
       if (error) throw error;
       const result = Array.isArray(data) ? data[0] : data;
-      if (result?.is_match && result.contact_email) {
+      if (result?.account_suspended) {
+        accountSuspended = true;
+        resultBox.textContent = '오답이 3회 누적되어 계정이 정지됐어요.';
+        answerForm.hidden = true;
+        syncAccountControls();
+      } else if (result?.is_match && result.contact_email) {
         const post = posts.find((item) => item.id === answerForm.dataset.itemId);
         resultBox.innerHTML = `<p>확인됐어요. 아래 버튼으로 등록자에게 연락해 주세요.</p><a class="button button-dark" href="mailto:${escapeHTML(result.contact_email)}?subject=${encodeURIComponent(`[다시, 너에게] ${post?.title || '분실물 문의'}`)}">등록자에게 이메일 보내기</a>`;
         answerForm.hidden = true;
       } else {
-        resultBox.textContent = '답변이 일치하지 않거나 확인 시도가 잠시 제한됐어요.';
+        resultBox.textContent = result?.attempts_remaining > 0
+          ? `답변이 일치하지 않아요. 남은 기회: ${result.attempts_remaining}회`
+          : '답변이 일치하지 않아요.';
       }
     } catch (error) {
       resultBox.textContent = error.message || '답변을 확인하지 못했어요.';
@@ -751,9 +876,15 @@
     if (!session) return openAuth('login');
     myPostList.innerHTML = '<p class="my-post-empty">내 게시물을 불러오는 중이에요.</p>';
     if (!myPostsDialog.open) myPostsDialog.showModal();
-    const { data, error } = await client.from('items')
-      .select('id,user_id,item_type,status,title,description,category,location,item_date,image_url,verification_question,created_at')
+    let { data, error } = await client.from('items')
+      .select(`id,user_id,item_type,status,title,description,category,location,item_date,image_url,verification_question,${guardianAiAvailable ? 'ai_summary,' : ''}created_at`)
       .eq('user_id', session.user.id).order('created_at', { ascending: false }).limit(500);
+    if (error && guardianAiAvailable && /ai_summary.*does not exist/i.test(error.message)) {
+      guardianAiAvailable = false;
+      ({ data, error } = await client.from('items')
+        .select('id,user_id,item_type,status,title,description,category,location,item_date,image_url,verification_question,created_at')
+        .eq('user_id', session.user.id).order('created_at', { ascending: false }).limit(500));
+    }
     if (error) {
       myPostList.innerHTML = '<p class="my-post-empty">내 게시물을 불러오지 못했어요.</p>';
       showToast(`내 게시물을 불러오지 못했어요: ${error.message}`);
@@ -827,8 +958,28 @@
     return { path: objectPath, url: client.storage.from(BUCKET).getPublicUrl(objectPath).data.publicUrl };
   }
 
+  async function generateGuardianSummary(itemId) {
+    if (!session || accountSuspended) return showToast('이 계정에서는 지킴이 AI를 사용할 수 없어요.');
+    const button = document.querySelector(`[data-guardian-ai="${CSS.escape(itemId)}"]`);
+    if (button) { button.disabled = true; button.textContent = '특징을 분석하고 있어요…'; }
+    try {
+      const { data, error } = await client.functions.invoke('guardian-ai', { body: { item_id: itemId } });
+      if (error) throw error;
+      const post = posts.find((item) => item.id === itemId);
+      if (post) post.aiSummary = data.summary;
+      await loadPosts({ quiet: true });
+      const updated = posts.find((item) => item.id === itemId);
+      if (updated) openDetail(updated);
+      showToast('지킴이 AI 특징 요약을 만들었어요.');
+    } catch (error) {
+      showToast(error.message || '지킴이 AI 요약을 만들지 못했어요.');
+      if (button) { button.disabled = false; button.textContent = '지킴이 AI 특징 요약'; }
+    }
+  }
+
   async function savePost(event) {
     event.preventDefault();
+    if (accountSuspended) return showToast('계정이 정지되어 게시물을 등록할 수 없어요.');
     if (!form.reportValidity()) return;
     if (!session) return openAuth('login');
     const file = form.elements.image.files?.[0] || null;
@@ -848,9 +999,20 @@
     try {
       uploaded = await uploadImage(file, session.user.id, postId);
       const data = new FormData(form);
+      const itemTraits = selectedItemTraits();
+      const itemKeywords = form.elements.item_keywords.value.trim() || [
+        form.elements.title.value.trim(), form.elements.kind.selectedOptions[0]?.textContent.trim(),
+        form.elements.item_color.value, ...itemTraits
+      ].filter(Boolean).join(' ');
+      const itemDescription = composeItemDescription(String(data.get('description') || '').trim(), {
+        objectType: form.elements.kind.selectedOptions[0]?.textContent.trim() || '',
+        color: form.elements.item_color.value,
+        traits: itemTraits,
+        keywords: itemKeywords
+      });
       const payload = {
         title: String(data.get('title')).trim(),
-        description: String(data.get('description') || '').trim() || null,
+        description: itemDescription || null,
         category: String(data.get('kind')),
         location: String(data.get('place')).trim(),
         item_date: String(data.get('date')),
@@ -872,9 +1034,12 @@
       showToast(previousPost ? '게시물을 수정했어요.' : '소식을 등록했어요.');
       editingPost = null;
       form.reset();
+      clearImagePreview();
+      keywordsManuallyEdited = false;
       form.elements.verification_answer.required = true;
       form.elements.verification_answer.placeholder = '정답은 게시글에 공개되지 않아요.';
       dateField.value = todayISO();
+      updateItemKeywords(true);
       document.querySelector('#char-count').textContent = '0';
       formSection.hidden = true;
       await loadPosts({ quiet: true });
@@ -917,14 +1082,17 @@
         if (error) throw error;
         authDialog.close();
         authForm.reset();
-        if (data.session) showToast('회원가입과 로그인이 완료됐어요.');
+        await loadProfile();
+        if (accountSuspended) showToast('확인 답변 오답 누적으로 계정이 정지된 상태예요.');
+        else if (data.session) showToast('회원가입과 로그인이 완료됐어요.');
         else showToast('인증 이메일의 링크를 눌러 가입을 완료해 주세요. 이 페이지로 돌아옵니다.');
       } else {
         const { error } = await client.auth.signInWithPassword({ email, password });
         if (error) throw error;
         authDialog.close();
         authForm.reset();
-        showToast('로그인했어요.');
+        await loadProfile();
+        showToast(accountSuspended ? '계정이 정지된 상태예요.' : '로그인했어요.');
       }
     } catch (error) {
       showToast(error.message || '인증에 실패했어요. 입력 내용을 확인해 주세요.');
@@ -934,7 +1102,8 @@
   }
 
   document.querySelectorAll('[data-open-form]').forEach((button) =>
-    button.addEventListener('click', () => openForm(button.dataset.openForm)));
+    button.addEventListener('click', () => accountSuspended
+      ? showToast('계정이 정지되어 게시물을 등록할 수 없어요.') : openForm(button.dataset.openForm)));
   document.querySelectorAll('[data-form-type]').forEach((button) =>
     button.addEventListener('click', () => setFormType(button.dataset.formType)));
   [keyword, kindFilter, placeFilter].forEach((control) =>
@@ -975,6 +1144,12 @@
   document.querySelector('[name="description"]').addEventListener('input', (event) => {
     document.querySelector('#char-count').textContent = event.target.value.length;
   });
+  ['title', 'kind', 'item_color', 'trait_custom'].forEach((name) => {
+    form.elements[name].addEventListener(name === 'kind' || name === 'item_color' ? 'change' : 'input', () => updateItemKeywords());
+  });
+  form.querySelectorAll('input[name="item_trait"]').forEach((input) => input.addEventListener('change', () => updateItemKeywords()));
+  form.elements.item_keywords.addEventListener('input', () => { keywordsManuallyEdited = true; });
+  form.elements.image.addEventListener('change', () => void updateImagePreview(form.elements.image.files?.[0] || null));
   form.addEventListener('submit', savePost);
   document.querySelector('#use-current-location').addEventListener('click', getCurrentLocation);
   document.querySelectorAll('[data-voice-target]').forEach((button) => {
@@ -1017,6 +1192,8 @@
       detailDialog.close();
       void loadMyPosts();
     }
+    const guardianButton = event.target.closest('[data-guardian-ai]');
+    if (guardianButton) void generateGuardianSummary(guardianButton.dataset.guardianAi);
   });
   document.querySelector('#detail-content').addEventListener('submit', (event) => {
     if (event.target.matches('#claim-answer-form')) void verifyItemAnswer(event);

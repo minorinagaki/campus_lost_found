@@ -33,6 +33,12 @@
 
 ## 추가 요청 기능 진행 상태
 
+- `supabase/account_suspension_guardian_ai.sql`: 질문별 오답을 누적하고 3회째에 프로필을 정지 상태로 전환합니다. 정지 상태는 DB에서 신규 게시물/수정/삭제, 사진 쓰기, 문의 답변 검증을 거부합니다. 이는 앱 권한 정지이며 Supabase Auth 로그인을 자체적으로 차단하지는 않습니다.
+- `supabase/functions/guardian-ai/index.ts`: 게시물 소유자만 호출할 수 있는 지킴이 AI Edge Function입니다. `OPENAI_API_KEY`를 서버 secret으로 읽고, 질문·정답 해시는 보내지 않으며, 흑백·블러 사진과 공개 게시물 내용을 분석해 한국어 요약을 저장합니다. 색상/브랜드 등 추측성 식별정보는 요약하지 않도록 지시합니다.
+- 배포 준비: 마이그레이션 적용, Edge Function 배포, Supabase Edge Function secrets에 `OPENAI_API_KEY` 설정이 필요합니다. 키를 브라우저 코드에 두지 않습니다.
+- `ai_summary` 마이그레이션이 아직 적용되지 않아 로컬 페이지의 전체 게시물 조회가 실패한 것을 확인했습니다. 앱은 이 열을 찾지 못하면 구형 필드 조회로 되돌아가고 AI 버튼을 감추도록 보완했습니다. `ai_summary`를 포함한 쓰기 요청도 제거했습니다.
+- 등록 폼에 개인정보 보호 미리보기, 6개 물건 종류와 7개 색상, 특징 선택/직접 입력, 자동 생성 후 편집 가능한 검색 키워드를 추가했습니다. 종류는 `items.category`, 분석 정보와 키워드는 기존 `items.description`에 저장하고, 키워드도 게시물 검색에 포함해 스키마 변경 없이 사용합니다.
+
 - `frontend/index.html`, `frontend/app.js`, `frontend/features.css`: 이화여대 이메일 회원가입, 모바일 카메라 촬영, 업로드 전 사진 블러, GPS 역지오코딩, 확인 질문·정답 검증 후 등록자 이메일 공개, 제목·장소·설명·질문·정답의 한국어 음성 입력을 연결했습니다.
 - `supabase/ewha_features.sql`: Auth DB 도메인 트리거, 확인 답변 해시, 15분당 5회 제한, 정답일 때 이메일을 반환하는 RPC를 추가했습니다.
 - GPS 역지오코딩은 사용자가 버튼을 눌렀을 때만 요청합니다. 좌표는 Photon/OpenStreetMap으로 전송되지만 데이터베이스에는 저장하지 않고, 찾은 장소명만 게시물에 저장합니다. 건물명을 찾지 못하면 직접 입력할 수 있습니다.
