@@ -493,6 +493,8 @@
   }
 
   function normalizePost(row, privateDetails = null) {
+    const privateDescription = String(privateDetails?.description || '');
+    const analysisMarker = privateDescription.indexOf('[물건 분석]');
     return {
       id: row.id,
       ownerId: privateDetails?.user_id || null,
@@ -503,7 +505,9 @@
       kind: privateDetails?.item_category || '',
       date: privateDetails?.item_date || String(row.created_at || '').slice(0, 10),
       place: row.location,
-      description: privateDetails?.description || '',
+      description: (analysisMarker >= 0
+        ? privateDescription.slice(0, analysisMarker)
+        : privateDescription).trim(),
       itemObjectType: privateDetails?.item_object_type || '',
       itemColor: privateDetails?.item_color || '',
       itemMaterial: privateDetails?.item_material || '',
