@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f7f4ec">
-  <title>신고 관리 — CAMPUS BOARD</title>
+  <title>관리자 페이지 — CAMPUS BOARD</title>
   <link rel="stylesheet" href="style.css?v=admin-page-1">
-  <link rel="stylesheet" href="features.css?v=admin-page-1">
+  <link rel="stylesheet" href="features.css?v=admin-console-1">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
   <script src="supabase-config.js" defer></script>
-  <script src="admin.js?v=admin-page-1" defer></script>
+  <script src="admin.js?v=admin-console-1" defer></script>
 </head>
 <body>
   <header class="topbar admin-topbar">
@@ -23,26 +23,59 @@
   <main class="section-wrap admin-page">
     <section class="admin-page-heading">
       <p class="eyebrow"><span class="eyebrow-dot"></span> CAMPUS MODERATION</p>
-      <h1>신고 관리<span class="heading-period">.</span></h1>
-      <p class="section-intro">접수된 신고 사유와 상세 내용을 확인하고 게시물 조치를 관리합니다. 신고 정보는 관리자에게만 표시됩니다.</p>
+      <h1>관리자 페이지<span class="heading-period">.</span></h1>
+      <p class="section-intro">게시물, 신고, 소유자 확인 시도와 회원 현황을 관리합니다. 데이터베이스가 관리자 권한을 확인합니다.</p>
     </section>
 
-    <div class="admin-page-toolbar">
-      <div class="admin-page-filters">
-        <label class="sr-only" for="report-status-filter">신고 상태</label>
-        <select id="report-status-filter">
-          <option value="all">전체 상태</option>
-          <option value="pending">미확인</option>
-          <option value="reviewing">확인 중</option>
-          <option value="resolved">처리 완료</option>
-        </select>
-        <span id="report-count" aria-live="polite">신고를 불러오는 중이에요.</span>
-      </div>
-      <button class="button button-outline" id="refresh-reports" type="button">새로고침</button>
-    </div>
-
     <p class="admin-page-state" id="admin-page-state" role="status" aria-live="polite">관리자 권한을 확인하고 있어요.</p>
-    <div class="my-post-list" id="admin-report-list" aria-live="polite" hidden></div>
+
+    <nav class="admin-navigation" id="admin-navigation" aria-label="관리 메뉴" hidden>
+      <button type="button" class="is-active" data-admin-tab="dashboard" aria-selected="true">대시보드</button>
+      <button type="button" data-admin-tab="posts" aria-selected="false">게시글 관리</button>
+      <button type="button" data-admin-tab="reports" aria-selected="false">신고 관리</button>
+      <button type="button" data-admin-tab="verification" aria-selected="false">소유자 확인 관리</button>
+      <button type="button" data-admin-tab="members" aria-selected="false">회원 관리</button>
+      <button type="button" data-admin-tab="statistics" aria-selected="false">통계</button>
+    </nav>
+
+    <section class="admin-section" data-admin-section="dashboard" hidden>
+      <div class="admin-section-heading"><div><p class="eyebrow"><span class="eyebrow-dot"></span> OVERVIEW</p><h2>전체 상황</h2></div><button class="button button-outline" id="refresh-dashboard" type="button">새로고침</button></div>
+      <p class="admin-page-state" id="dashboard-state" role="status" aria-live="polite">현황을 불러오는 중이에요.</p>
+      <div class="admin-stat-grid" id="dashboard-cards" hidden></div>
+    </section>
+
+    <section class="admin-section" data-admin-section="posts" hidden>
+      <div class="admin-section-heading"><div><p class="eyebrow"><span class="eyebrow-dot"></span> POST MANAGEMENT</p><h2>게시글 관리</h2></div><button class="button button-outline" id="refresh-posts" type="button">새로고침</button></div>
+      <div class="admin-page-toolbar"><label class="search-box admin-search" for="post-search"><span aria-hidden="true">⌕</span><span class="sr-only">게시글 검색</span><input id="post-search" type="search" placeholder="물건 이름이나 장소 검색"></label><label class="sr-only" for="post-status-filter">게시글 상태</label><select id="post-status-filter"><option value="all">전체 상태</option><option value="open">진행 중</option><option value="returned">반환 완료</option><option value="hidden">비공개</option></select></div>
+      <p class="admin-page-state" id="posts-state" role="status" aria-live="polite">게시글을 불러오는 중이에요.</p>
+      <div class="my-post-list" id="admin-post-list" hidden></div>
+    </section>
+
+    <section class="admin-section" data-admin-section="reports" hidden>
+      <div class="admin-section-heading"><div><p class="eyebrow"><span class="eyebrow-dot"></span> REPORTS</p><h2>신고 관리</h2><p class="section-intro">신고 사유와 상세 내용은 관리자에게만 표시됩니다.</p></div><button class="button button-outline" id="refresh-reports" type="button">새로고침</button></div>
+      <div class="admin-page-toolbar"><div class="admin-page-filters"><label class="sr-only" for="report-status-filter">신고 상태</label><select id="report-status-filter"><option value="all">전체 상태</option><option value="pending">미확인</option><option value="reviewing">확인 중</option><option value="resolved">처리 완료</option></select><span id="report-count" aria-live="polite"></span></div></div>
+      <p class="admin-page-state" id="reports-state" role="status" aria-live="polite">신고를 불러오는 중이에요.</p>
+      <div class="my-post-list" id="admin-report-list" hidden></div>
+    </section>
+
+    <section class="admin-section" data-admin-section="verification" hidden>
+      <div class="admin-section-heading"><div><p class="eyebrow"><span class="eyebrow-dot"></span> OWNER CHECKS</p><h2>소유자 확인 관리</h2><p class="section-intro">잘못 입력된 답변 시도와 계정 정지 상태를 확인합니다. 정답과 연락처는 저장하거나 표시하지 않습니다.</p></div><button class="button button-outline" id="refresh-verification" type="button">새로고침</button></div>
+      <p class="admin-page-state" id="verification-state" role="status" aria-live="polite">확인 시도를 불러오는 중이에요.</p>
+      <div class="my-post-list" id="verification-list" hidden></div>
+    </section>
+
+    <section class="admin-section" data-admin-section="members" hidden>
+      <div class="admin-section-heading"><div><p class="eyebrow"><span class="eyebrow-dot"></span> MEMBERS</p><h2>회원 관리</h2></div><button class="button button-outline" id="refresh-members" type="button">새로고침</button></div>
+      <div class="admin-page-toolbar"><label class="search-box admin-search" for="member-search"><span aria-hidden="true">⌕</span><span class="sr-only">회원 검색</span><input id="member-search" type="search" placeholder="이름이나 이메일로 검색"></label><label class="field admin-reason-field"><span>정지 사유</span><input id="member-suspension-reason" maxlength="240" placeholder="관리자가 설정할 정지 사유"></label></div>
+      <p class="admin-page-state" id="members-state" role="status" aria-live="polite">회원을 불러오는 중이에요.</p>
+      <div class="my-post-list" id="admin-member-list" hidden></div>
+    </section>
+
+    <section class="admin-section" data-admin-section="statistics" hidden>
+      <div class="admin-section-heading"><div><p class="eyebrow"><span class="eyebrow-dot"></span> STATISTICS</p><h2>통계</h2><p class="section-intro">최근 12개월의 분실·습득 게시글과 신고 건수를 표시합니다.</p></div><button class="button button-outline" id="refresh-statistics" type="button">새로고침</button></div>
+      <p class="admin-page-state" id="statistics-state" role="status" aria-live="polite">통계를 불러오는 중이에요.</p>
+      <div class="admin-statistics-list" id="statistics-list" hidden></div>
+    </section>
   </main>
 
   <div class="toast" id="admin-toast" role="status" aria-live="polite"></div>

@@ -27,19 +27,44 @@
 .admin-page-heading{margin-bottom:28px}
 .admin-page-heading h1{margin:0;font-size:clamp(28px,4vw,42px);letter-spacing:-.06em}
 .admin-page-heading .section-intro{max-width:640px}
+.admin-navigation{display:flex;gap:5px;overflow:auto;margin:0 0 28px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+.admin-navigation[hidden]{display:none}
+.admin-navigation button{flex:none;padding:10px 13px;border:1px solid transparent;background:transparent;color:var(--muted);font-size:11px;cursor:pointer}
+.admin-navigation button:hover,.admin-navigation button.is-active{border-color:var(--line);background:var(--white);color:var(--green-dark)}
+.admin-section[hidden]{display:none}
+.admin-section-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:0 0 20px}
+.admin-section-heading .eyebrow{margin-bottom:8px}
+.admin-section-heading h2{margin:0;font-size:24px;letter-spacing:-.05em}
+.admin-section-heading .section-intro{margin:8px 0 0;font-size:11px}
 .admin-page-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin-bottom:22px}
 .admin-page-filters{display:flex;align-items:center;gap:10px}
 .admin-page-filters select{min-width:150px;border:1px solid var(--line);background:var(--white);padding:10px;color:var(--ink)}
 .admin-page-state{padding:28px 18px;border:1px dashed var(--line);color:var(--muted);text-align:center;font-size:12px;line-height:1.7}
 .admin-page-state[hidden]{display:none}
 .admin-page #admin-report-list[hidden]{display:none}
+.admin-page [data-admin-section][hidden]{display:none}
+.admin-stat-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.admin-stat-grid[hidden],.admin-statistics-list[hidden]{display:none}
+.admin-stat-card{padding:20px;background:var(--white);border:1px solid var(--line)}
+.admin-stat-card span{display:block;color:var(--muted);font-size:10px}
+.admin-stat-card strong{display:block;margin-top:8px;font-family:var(--mono);font-size:28px;color:var(--green-dark)}
+.admin-search{flex:1;max-width:560px;min-height:40px}
+.admin-search input{min-width:0}
+.admin-reason-field{min-width:min(320px,42%)}
+.admin-member-meta{margin:8px 0;color:var(--muted);font-size:10px;line-height:1.7;overflow-wrap:anywhere}
+.admin-statistics-list{display:grid;gap:8px}
+.admin-stat-row{display:grid;grid-template-columns:100px minmax(100px,1fr) auto;align-items:center;gap:12px;padding:13px;background:var(--white);border:1px solid var(--line);font-size:10px}
+.admin-stat-bars{display:flex;height:10px;gap:3px;overflow:hidden;background:#f0f0e9}
+.admin-stat-bars span{display:block;min-width:2px;height:100%;background:var(--green)}
+.admin-stat-bars span:nth-child(2){background:#9eae8c}
+.admin-stat-values{color:var(--muted);text-align:right;line-height:1.6}
 .account-menu [hidden]{display:none!important}
 .admin-report-card .admin-report-target{margin:8px 0 14px;color:var(--muted);font-size:11px}
 .admin-report-label{margin:0 0 7px;font-size:10px;font-weight:700;color:var(--ink)}
 .admin-report-card .admin-report-detail{margin:0 0 18px;padding:13px;background:#f5f4ec;border:1px solid #e0e3d8;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;line-height:1.7}
 .admin-report-card .admin-report-detail.is-empty{color:var(--muted);font-style:italic}
 .admin-report-card .my-post-controls button{min-height:36px}
-@media(max-width:600px){.admin-page{padding-top:32px}.admin-page-toolbar{align-items:flex-start;flex-direction:column}.admin-page-filters{width:100%}.admin-page-filters select{flex:1;min-width:0}}
+@media(max-width:600px){.admin-page{padding-top:32px}.admin-page-toolbar{align-items:stretch;flex-direction:column}.admin-page-filters{width:100%}.admin-page-filters select{flex:1;min-width:0}.admin-navigation{margin-right:-20px}.admin-section-heading{align-items:flex-start}.admin-stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.admin-reason-field{min-width:0}.admin-stat-row{grid-template-columns:70px minmax(80px,1fr);gap:8px}.admin-stat-values{grid-column:1/-1;text-align:left}}
 .matching-candidates{margin:0 0 28px;padding:20px;border:1px solid #dfe3d9;background:#f5f4ec}
 .matching-heading{margin-bottom:14px}
 .matching-heading .eyebrow{margin:0 0 5px}
