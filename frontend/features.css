@@ -16,11 +16,25 @@
 .item-image-preview img{display:block;max-width:min(100%,260px);max-height:180px;object-fit:contain;filter:grayscale(1) blur(4px)}
 .item-image-preview small{color:#92998f;font-size:8px}
 .item-image-preview[hidden]{display:none}
+.report-detail-field{margin-top:16px}
+.report-review{margin:18px 0 0;border-top:1px solid #e0e3d8}
+.report-review>div{display:grid;grid-template-columns:72px minmax(0,1fr);gap:12px;padding:11px 0;border-bottom:1px solid #e0e3d8;font-size:10px}
+.report-review dt{color:#788176}
+.report-review dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.admin-report-card .card-description{white-space:pre-wrap;overflow-wrap:anywhere}
+.admin-report-card .my-post-controls{flex-wrap:wrap}
+.matching-candidates{margin:0 0 28px;padding:20px;border:1px solid #dfe3d9;background:#f5f4ec}
+.matching-heading{margin-bottom:14px}
+.matching-heading .eyebrow{margin:0 0 5px}
+.matching-heading h3{margin:0;color:var(--ink,#25362c);font-size:16px}
+.matching-heading>p:last-child{margin:5px 0 0;color:#788176;font-size:11px;line-height:1.6}
+.match-score{display:inline-flex;margin-left:6px;padding:4px 7px;border:1px solid #dfe3d9;color:#496451;background:#fffefa;font-size:9px;white-space:nowrap}
 #claim-result{margin-top:12px}
 #claim-result .button{display:inline-flex;margin-top:8px;text-decoration:none}
 #gps-note{display:block;margin-top:7px}
 .field .voice-input{align-self:flex-start;padding:2px 0;text-decoration:none}
 .field .voice-input:disabled{opacity:.6;cursor:wait}
 .voice-note{margin:16px 0 0;color:#92998f;font-size:9px;line-height:1.6}
-.card-image,.detail-image{-webkit-filter:grayscale(1) blur(4px)!important;filter:grayscale(1) blur(4px)!important}
+.card-image,.detail-image{-webkit-filter:grayscale(1) blur(8px)!important;filter:grayscale(1) blur(8px)!important;pointer-events:none;user-select:none;-webkit-user-drag:none}
+.detail-image{-webkit-filter:grayscale(1) blur(12px)!important;filter:grayscale(1) blur(12px)!important}
 @media(max-width:560px){.claim-box{padding:14px}.claim-box form{align-items:stretch;flex-direction:column}.claim-box .button{width:100%}}

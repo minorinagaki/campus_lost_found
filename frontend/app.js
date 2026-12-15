@@ -15,6 +15,7 @@
   let session = null;
   let profileName = '';
   let accountSuspended = false;
+  let isAdmin = false;
   let guardianAiAvailable = true;
   let keywordsManuallyEdited = false;
   let previewObjectUrl = '';
@@ -25,9 +26,12 @@
   let authMode = 'login';
   let accountMenuOpen = false;
   let backendAvailable = false;
+  let backendError = '';
+  let privateDetailsWarningShown = false;
   let toastTimer;
   let activeRecognition = null;
   let activeRecognitionButton = null;
+  let activeReportItemId = '';
   let recognitionHadResult = false;
   let activeRecorder = null;
   let activeRecorderStream = null;
@@ -48,9 +52,13 @@
   const toast = document.querySelector('#toast');
   const authDialog = document.querySelector('#auth-dialog');
   const detailDialog = document.querySelector('#detail-dialog');
+  const reportDialog = document.querySelector('#report-dialog');
   const myPostsDialog = document.querySelector('#my-posts-dialog');
   const authForm = document.querySelector('#auth-form');
+  const reportForm = document.querySelector('#report-submit-form');
   const myPostList = document.querySelector('#my-post-list');
+  const adminReportList = document.querySelector('#admin-report-list');
+  const adminReportsDialog = document.querySelector('#admin-reports-dialog');
   const dateField = document.querySelector('[name="date"]');
 
   const escapeHTML = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
@@ -441,33 +449,6 @@
     }
   }
 
-  function parseItemAnalysis(description) {
-    const marker = '\n\n[물건 분석]\n';
-    const source = String(description || '');
-    const markerIndex = source.lastIndexOf(marker);
-    const visibleDescription = markerIndex < 0 ? source : source.slice(0, markerIndex);
-    const analysisText = markerIndex < 0 ? '' : source.slice(markerIndex + marker.length);
-    const valueFor = (label) => analysisText.split('\n').find((line) => line.startsWith(`${label}:`))?.slice(label.length + 1).trim() || '';
-    return {
-      description: visibleDescription,
-      itemObjectType: valueFor('종류'),
-      itemColor: valueFor('색상'),
-      itemTraits: valueFor('특징').split(',').map((value) => value.trim()).filter(Boolean),
-      itemKeywords: valueFor('검색 키워드')
-    };
-  }
-
-  function composeItemDescription(description, details) {
-    const base = String(description || '').split('\n\n[물건 분석]\n')[0].trim();
-    const analysis = [
-      `종류: ${details.objectType}`,
-      `색상: ${details.color}`,
-      `특징: ${details.traits.join(', ')}`,
-      `검색 키워드: ${details.keywords}`
-    ].join('\n');
-    return [base, `[물건 분석]\n${analysis}`].filter(Boolean).join('\n\n');
-  }
-
   function selectedItemTraits() {
     const selected = [...form.querySelectorAll('input[name="item_trait"]:checked')].map((input) => input.value);
     const custom = form.elements.trait_custom.value.split(/[,，]/).map((value) => value.trim()).filter(Boolean);
@@ -478,6 +459,7 @@
     if (keywordsManuallyEdited && !force) return;
     const selectedType = form.elements.kind.value ? form.elements.kind.selectedOptions[0]?.textContent.trim() || '' : '';
     const parts = [form.elements.title.value.trim(), selectedType, form.elements.item_color.value,
+      form.elements.item_material.value.trim(),
       ...selectedItemTraits()].filter((part) => part && part !== '기타');
     form.elements.item_keywords.value = [...new Set(parts)].join(' ').slice(0, 180);
     if (force) keywordsManuallyEdited = false;
@@ -510,26 +492,28 @@
     }
   }
 
-  function normalizePost(row) {
-    const analysis = parseItemAnalysis(row.description);
+  function normalizePost(row, privateDetails = null) {
     return {
       id: row.id,
-      ownerId: row.user_id,
+      ownerId: privateDetails?.user_id || null,
+      isOwner: Boolean(privateDetails && session?.user?.id === privateDetails.user_id),
       type: row.item_type,
       status: row.status || 'open',
       title: row.title,
-      kind: row.category,
-      date: row.item_date,
+      kind: privateDetails?.item_category || '',
+      date: privateDetails?.item_date || String(row.created_at || '').slice(0, 10),
       place: row.location,
-      description: analysis.description,
-      itemObjectType: analysis.itemObjectType,
-      itemColor: analysis.itemColor,
-      itemTraits: analysis.itemTraits,
-      itemKeywords: analysis.itemKeywords,
+      description: privateDetails?.description || '',
+      itemObjectType: privateDetails?.item_object_type || '',
+      itemColor: privateDetails?.item_color || '',
+      itemMaterial: privateDetails?.item_material || '',
+      itemTraits: privateDetails?.item_features || [],
+      itemKeywords: privateDetails?.item_keywords || '',
       imageUrl: row.image_url || '',
       verificationQuestion: row.verification_question || '',
-      aiSummary: row.ai_summary || '',
-      createdAt: row.created_at
+      aiSummary: privateDetails?.ai_summary || '',
+      createdAt: row.created_at,
+      matchScore: row.matchScore || null
     };
   }
 
@@ -548,10 +532,12 @@
     const term = keyword.value.trim().toLocaleLowerCase('ko');
     const type = document.querySelector('input[name="post-type"]:checked').value;
     return posts.filter((post) => {
-      const searchable = [post.title, post.description, post.place, post.kind, post.itemObjectType,
-        post.itemColor, post.itemTraits?.join(' '), post.itemKeywords]
+      const searchable = [post.title, post.place, post.isOwner ? post.description : '',
+        post.isOwner ? post.kind : '', post.isOwner ? post.itemColor : '',
+        post.isOwner ? post.itemMaterial : '', post.isOwner ? post.itemTraits?.join(' ') : '',
+        post.isOwner ? post.itemKeywords : '']
         .some((part) => String(part || '').toLocaleLowerCase('ko').includes(term));
-      return (!term || searchable) && (kindFilter.value === 'all' || post.kind === kindFilter.value) &&
+      return (!term || searchable) && (kindFilter.value === 'all' || (post.isOwner && post.kind === kindFilter.value)) &&
         (placeFilter.value === 'all' || post.place === placeFilter.value) &&
         (type === 'all' || post.type === type);
     });
@@ -571,10 +557,13 @@
     const shareLabel = `${typeName} 소식 공유: ${post.title}`;
     const image = post.imageUrl
       ? `<img class="card-image" src="${escapeHTML(post.imageUrl)}" alt="블러·흑백 처리된 ${escapeHTML(post.title)} 사진" loading="lazy">` : '';
+    const cardDescription = post.isOwner
+      ? [post.itemColor, post.itemMaterial, ...post.itemTraits, post.description].filter(Boolean).join(' · ') || '추가 설명이 없습니다.'
+      : '';
     return `<article class="post-card" data-post-id="${escapeHTML(post.id)}">
-      <div class="card-top"><div class="card-badges">${typeBadge(post)}<span class="kind-badge">${escapeHTML(post.kind)}</span></div><time class="card-date" datetime="${escapeHTML(post.date)}">${prettyDate(post.date)}</time></div>
+      <div class="card-top"><div class="card-badges">${typeBadge(post)}${post.isOwner && post.kind ? `<span class="kind-badge">${escapeHTML(post.kind)}</span>` : ''}${post.matchScore ? `<span class="match-score">참고 후보 · ${post.matchScore}%</span>` : ''}</div><time class="card-date" datetime="${escapeHTML(post.createdAt || '')}">${prettyDate(post.createdAt || post.date)}</time></div>
       ${image}<button type="button" class="card-title card-title-button" data-detail-id="${escapeHTML(post.id)}">${escapeHTML(post.title)}</button>
-      <p class="card-description">${escapeHTML(post.description || '자세한 특징은 등록한 분이 남긴 소식을 확인해 주세요.')}</p>
+      ${cardDescription ? `<p class="card-description">${escapeHTML(cardDescription)}</p>` : ''}
       <div class="card-meta"><span class="meta-dot" aria-hidden="true">⌖</span><span class="meta-place">${escapeHTML(post.place)}</span><button type="button" class="share-button" data-share-id="${escapeHTML(post.id)}" aria-label="${escapeHTML(shareLabel)}"><span aria-hidden="true">↗</span> 공유</button></div>
     </article>`;
   }
@@ -591,6 +580,16 @@
     list.setAttribute('aria-busy', 'false');
   }
 
+  async function loadOwnedPrivateDetails(itemIds = null) {
+    if (!session?.user?.id) return { byItem: new Map(), error: null };
+    let query = client.from('item_private_details')
+      .select('item_id,user_id,item_category,item_object_type,item_color,item_material,item_features,item_keywords,description,item_date,ai_summary')
+      .eq('user_id', session.user.id).limit(500);
+    if (itemIds) query = query.in('item_id', itemIds);
+    const { data, error } = await query;
+    return { byItem: new Map((data || []).map((detail) => [detail.item_id, detail])), error };
+  }
+
   async function loadPosts({ quiet = false } = {}) {
     if (!client) {
       resultSummary.textContent = 'Supabase 설정을 불러오지 못했어요.';
@@ -601,44 +600,50 @@
     resultSummary.textContent = '소식을 불러오는 중이에요.';
     const rows = [];
     const pageSize = 500;
-    let selectFields = 'id,user_id,item_type,status,title,description,category,location,item_date,image_url,verification_question,ai_summary,created_at';
+    const selectFields = 'id,item_type,status,title,location,image_url,verification_question,created_at';
     let offset = 0;
     for (;;) {
       const { data, error } = await client.from('items').select(selectFields)
         .order('created_at', { ascending: false }).range(offset, offset + pageSize - 1);
-      if (error && selectFields.includes('ai_summary') && /ai_summary.*does not exist/i.test(error.message)) {
-        guardianAiAvailable = false;
-        selectFields = selectFields.replace(',ai_summary', '');
-        rows.length = 0;
-        offset = 0;
-        continue;
-      }
       if (error) {
         backendAvailable = false;
+        backendError = error.message || 'Unknown Supabase error';
         syncAccountControls();
         list.setAttribute('aria-busy', 'false');
-        resultSummary.textContent = '소식을 불러오지 못했어요.';
-        if (!quiet) showToast(`게시물을 불러오지 못했어요: ${error.message}`);
+        resultSummary.textContent = `Supabase에 연결하지 못했어요: ${backendError}`;
+        if (!quiet) showToast(`게시물을 불러오지 못했어요: ${backendError}`);
         return;
       }
       rows.push(...(data || []));
       if (!data || data.length < pageSize) break;
       offset += pageSize;
     }
+    const { byItem: privateByItem, error: detailsError } = await loadOwnedPrivateDetails();
+    if (detailsError && session?.user?.id && !privateDetailsWarningShown) {
+      privateDetailsWarningShown = true;
+      showToast('비공개 특징 저장소가 아직 설정되지 않아 내 상세 정보와 자동 매칭을 사용할 수 없어요.');
+    }
     backendAvailable = true;
+    backendError = '';
     syncAccountControls();
-    posts = rows.map(normalizePost);
+    posts = rows.map((row) => normalizePost(row, privateByItem.get(row.id)));
     render();
   }
 
   async function loadProfile() {
     profileName = '';
     accountSuspended = false;
+    isAdmin = false;
     if (client && session?.user?.id) {
-      const { data } = await client.from('profiles').select('display_name,is_suspended')
+      let { data, error } = await client.from('profiles').select('display_name,is_suspended,is_admin')
         .eq('id', session.user.id).maybeSingle();
+      if (error) ({ data } = await client.from('profiles').select('display_name,is_admin')
+        .eq('id', session.user.id).maybeSingle());
+      if (!data) ({ data } = await client.from('profiles').select('display_name')
+        .eq('id', session.user.id).maybeSingle());
       profileName = data?.display_name || session.user.user_metadata?.display_name || '';
       accountSuspended = Boolean(data?.is_suspended);
+      isAdmin = Boolean(data?.is_admin);
     }
     syncAccountControls();
   }
@@ -650,11 +655,14 @@
     loginButton.hidden = Boolean(session);
     accountButton.hidden = !session;
     accountButton.title = profileName || '내 계정';
+    const adminReportsButton = document.querySelector('#open-admin-reports');
+    if (adminReportsButton) adminReportsButton.hidden = !session || !isAdmin;
     accountMenuOpen = Boolean(session) && accountMenuOpen;
     accountButton.setAttribute('aria-expanded', String(accountMenuOpen));
     accountMenu.hidden = !accountMenuOpen;
     document.querySelector('#connection-status').textContent = !client
-      ? 'SUPABASE OFFLINE' : backendAvailable ? 'SUPABASE · LIVE' : 'SUPABASE · 연결 중';
+      ? 'SUPABASE OFFLINE' : backendAvailable ? 'SUPABASE · LIVE'
+        : backendError ? 'SUPABASE · 연결 실패' : 'SUPABASE · 연결 중';
   }
 
   async function refreshAuthenticatedView() {
@@ -740,11 +748,15 @@
       legacyOption.dataset.legacyOption = 'true';
       form.elements.kind.add(legacyOption);
     }
-    form.elements.kind.value = post.kind;
+    const matchingKind = [...form.elements.kind.options].find((option) =>
+      option.value === post.kind && option.textContent.trim() === post.itemObjectType
+    ) || [...form.elements.kind.options].find((option) => option.value === post.kind);
+    if (matchingKind) matchingKind.selected = true;
     form.elements.date.value = post.date;
     form.elements.place.value = post.place;
     form.elements.description.value = post.description;
     form.elements.item_color.value = post.itemColor;
+    form.elements.item_material.value = post.itemMaterial;
     const traitOptions = [...form.querySelectorAll('input[name="item_trait"]')];
     traitOptions.forEach((input) => { input.checked = post.itemTraits.includes(input.value); });
     form.elements.trait_custom.value = post.itemTraits.filter((trait) => !traitOptions.some((input) => input.value === trait)).join(', ');
@@ -770,7 +782,7 @@
 
   function makeShareText(post) {
     const label = post.type === 'lost' ? '분실' : '습득';
-    return `[교내 분실물 소식 · ${label}] ${post.title}\n종류: ${post.kind}\n장소: ${post.place}\n날짜: ${prettyDate(post.date)}\n${post.description ? `${post.description}\n` : ''}다시, 너에게 — 잃어버린 물건, 함께 찾아요`;
+    return `[교내 분실물 소식 · ${label}] ${post.title}\n장소: ${post.place}\n등록일: ${prettyDate(post.createdAt || post.date)}\n다시, 너에게 — 잃어버린 물건, 함께 찾아요`;
   }
 
   async function copyText(text) {
@@ -809,20 +821,165 @@
   function openDetail(post) {
     const image = post.imageUrl
       ? `<img class="detail-image" src="${escapeHTML(post.imageUrl)}" alt="블러·흑백 처리된 ${escapeHTML(post.title)} 사진">` : '';
-    const ownActions = session?.user?.id === post.ownerId
+    const ownActions = post.isOwner
       ? `<button class="button button-outline" type="button" data-open-my-posts>내 게시물 관리</button>${guardianAiAvailable ? `<button class="button button-outline" type="button" data-guardian-ai="${escapeHTML(post.id)}">지킴이 AI 특징 요약</button>` : ''}` : '';
+    const reportAction = post.isOwner ? ''
+      : `<button class="button button-outline" type="button" data-report-id="${escapeHTML(post.id)}">신고</button>`;
     const aiSummary = post.aiSummary
       ? `<section class="claim-box"><h4>지킴이 AI 특징 요약</h4><p>${escapeHTML(post.aiSummary)}</p></section>`
-      : (guardianAiAvailable && session?.user?.id === post.ownerId ? '<p class="guardian-hint">사진과 게시글을 분석해 특징 요약을 만들 수 있어요.</p>' : '');
+      : (guardianAiAvailable && post.isOwner ? '<p class="guardian-hint">사진과 게시글을 분석해 특징 요약을 만들 수 있어요.</p>' : '');
+    const ownerDetails = post.isOwner
+      ? `<p class="detail-description">${escapeHTML([post.itemColor, post.itemMaterial, ...post.itemTraits].filter(Boolean).join(' · ') || '색상·소재·특징이 입력되지 않았어요.')}</p>`
+      : '';
     document.querySelector('#detail-content').innerHTML = `${image}
-      <div class="detail-badges">${typeBadge(post)}<span class="kind-badge">${escapeHTML(post.kind)}</span></div>
+      <div class="detail-badges">${typeBadge(post)}${post.isOwner && post.kind ? `<span class="kind-badge">${escapeHTML(post.kind)}</span>` : ''}</div>
       <h3 class="detail-title">${escapeHTML(post.title)}</h3>
-      <div class="detail-meta"><div><span>장소</span>${escapeHTML(post.place)}</div><div><span>날짜</span>${prettyDate(post.date)}</div><div><span>상태</span>${post.status === 'returned' ? '반환 완료' : '진행 중'}</div><div><span>유형</span>${post.type === 'lost' ? '분실' : '습득'}</div></div>
-      <p class="detail-description">${escapeHTML(post.description || '추가 설명이 없습니다.')}</p>
+      <div class="detail-meta"><div><span>장소</span>${escapeHTML(post.place)}</div><div><span>등록일</span>${prettyDate(post.createdAt || post.date)}</div>${post.isOwner ? `<div><span>분실·습득일</span>${prettyDate(post.date)}</div>` : ''}<div><span>상태</span>${post.status === 'returned' ? '반환 완료' : '진행 중'}</div><div><span>유형</span>${post.type === 'lost' ? '분실' : '습득'}</div></div>
+      ${ownerDetails}
+      ${post.isOwner ? `<p class="detail-description">${escapeHTML(post.description || '추가 설명이 없습니다.')}</p>` : ''}
       ${aiSummary}
       ${ownActions || post.status !== 'open' ? '' : `<section class="claim-box"><h4>물건 확인하기</h4><p>${escapeHTML(post.verificationQuestion || '게시자가 확인 질문을 등록하지 않았어요.')}</p>${post.verificationQuestion ? `<form id="claim-answer-form" data-item-id="${escapeHTML(post.id)}"><label class="field"><span>답변</span><input name="answer" required maxlength="120" autocomplete="off" placeholder="물건의 특징을 입력해 주세요."></label><button class="button button-dark" type="submit">답변 확인</button></form><div id="claim-result" aria-live="polite"></div>` : ''}</section>`}
-      <div class="detail-actions"><button class="button button-outline" type="button" data-share-id="${escapeHTML(post.id)}">공유</button>${ownActions}</div>`;
+      <div class="detail-actions"><button class="button button-outline" type="button" data-share-id="${escapeHTML(post.id)}">공유</button>${reportAction}${ownActions}</div>`;
     detailDialog.showModal();
+  }
+
+  const REPORT_REASONS = {
+    scam: '사기·부정한 게시물',
+    false_information: '허위 정보',
+    inappropriate: '부적절한 내용',
+    personal_information: '개인정보 노출',
+    duplicate: '중복 게시물',
+    other: '기타'
+  };
+
+  function openReport(itemId) {
+    if (!reportDialog || !reportForm) return showToast('신고 화면을 불러오지 못했어요. 페이지를 새로고침해 주세요.');
+    if (!session) {
+      detailDialog.close();
+      showToast('신고하려면 로그인해 주세요.');
+      openAuth('login');
+      return;
+    }
+    const post = posts.find((item) => item.id === itemId);
+    if (!post || post.ownerId === session.user.id) return;
+    activeReportItemId = itemId;
+    reportForm.reset();
+    document.querySelector('#report-input-step').hidden = false;
+    document.querySelector('#report-confirm-step').hidden = true;
+    document.querySelector('#report-review-title').textContent = post.title;
+    document.querySelector('#report-review-reason').textContent = '';
+    document.querySelector('#report-review-description').textContent = '';
+    reportDialog.showModal();
+  }
+
+  function prepareReportConfirmation(event) {
+    event.preventDefault();
+    if (!reportForm.reportValidity()) return;
+    const post = posts.find((item) => item.id === activeReportItemId);
+    if (!post) return showToast('신고할 게시물을 찾지 못했어요.');
+    const reason = reportForm.elements.reason.value;
+    document.querySelector('#report-review-title').textContent = post.title;
+    document.querySelector('#report-review-reason').textContent = REPORT_REASONS[reason] || '';
+    document.querySelector('#report-review-description').textContent = reportForm.elements.description.value.trim() || '상세 내용 없음';
+    document.querySelector('#report-input-step').hidden = true;
+    document.querySelector('#report-confirm-step').hidden = false;
+  }
+
+  async function submitItemReport() {
+    if (!session || !activeReportItemId || !reportForm) return;
+    const button = document.querySelector('#report-confirm');
+    if (!button) return;
+    button.disabled = true;
+    try {
+      const { data, error } = await client.rpc('submit_item_report', {
+        p_item_id: activeReportItemId,
+        p_reason: reportForm.elements.reason.value,
+        p_description: reportForm.elements.description.value.trim() || null
+      });
+      if (error) {
+        if (error.code === '23505') {
+          reportDialog.close();
+          showToast('이 게시물은 이미 신고했어요.');
+          return;
+        }
+        if (error.code === 'PGRST202') throw new Error('신고 기능의 데이터베이스 설정이 아직 적용되지 않았어요.');
+        throw error;
+      }
+      const result = Array.isArray(data) ? data[0] : data;
+      reportDialog.close();
+      showToast(result?.already_reported ? '이 게시물은 이미 신고했어요.' : '신고를 접수했습니다.');
+    } catch (error) {
+      showToast(error.message || '신고를 제출하지 못했어요.');
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function loadAdminReports() {
+    if (!session || !isAdmin || !adminReportList || !adminReportsDialog) return;
+    adminReportList.innerHTML = '<p class="my-post-empty">신고를 불러오는 중이에요.</p>';
+    if (!adminReportsDialog.open) adminReportsDialog.showModal();
+    const { data: reports, error } = await client.from('reports')
+      .select('id,reporter_id,item_id,reason,description,status,created_at')
+      .order('created_at', { ascending: false }).limit(200);
+    if (error) {
+      adminReportList.innerHTML = '<p class="my-post-empty">신고를 불러오지 못했어요.</p>';
+      showToast(`신고를 불러오지 못했어요: ${error.message}`);
+      return;
+    }
+    const itemIds = [...new Set((reports || []).map((report) => report.item_id))];
+    const { data: items, error: itemError } = itemIds.length
+      ? await client.from('items').select('id,title,item_type').in('id', itemIds)
+      : { data: [], error: null };
+    if (itemError) {
+      adminReportList.innerHTML = '<p class="my-post-empty">대상 게시물을 불러오지 못했어요.</p>';
+      showToast(`게시물을 불러오지 못했어요: ${itemError.message}`);
+      return;
+    }
+    const itemById = new Map((items || []).map((item) => [item.id, item]));
+    adminReportList.innerHTML = reports?.length ? reports.map((report) => {
+      const item = itemById.get(report.item_id);
+      const canAct = Boolean(item);
+      return `<article class="my-post-card admin-report-card" data-admin-report="${escapeHTML(report.id)}">
+        <div class="card-top"><div class="card-badges"><span class="kind-badge">${escapeHTML(REPORT_REASONS[report.reason] || report.reason)}</span><span class="kind-badge">${escapeHTML(report.status)}</span></div><time class="card-date">${prettyDate(report.created_at)}</time></div>
+        <h3 class="card-title">${escapeHTML(item?.title || '삭제된 게시물')}</h3><p class="card-description">${escapeHTML(report.description || '상세 내용 없음')}</p>
+        <div class="my-post-controls">${report.status !== 'reviewing' ? `<button type="button" data-report-status="reviewing">확인 중</button>` : ''}${report.status !== 'resolved' ? `<button type="button" data-report-status="resolved">문제 없음 · 종결</button>` : ''}${canAct ? '<button type="button" data-report-hide>비공개</button>' : ''}${canAct ? '<button type="button" data-report-delete>게시물 삭제</button>' : ''}</div>
+      </article>`;
+    }).join('') : '<p class="my-post-empty">접수된 신고가 없어요.</p>';
+  }
+
+  async function updateReportStatus(reportId, status) {
+    if (!isAdmin || !['reviewing', 'resolved'].includes(status)) return;
+    const { error } = await client.from('reports').update({ status }).eq('id', reportId);
+    if (error) return showToast(`신고 상태를 변경하지 못했어요: ${error.message}`);
+    showToast(status === 'resolved' ? '신고를 종결했어요.' : '확인 중으로 변경했어요.');
+    await loadAdminReports();
+  }
+
+  async function moderateReportedItem(reportId, action) {
+    if (!isAdmin) return;
+    const { data: report, error: reportError } = await client.from('reports').select('item_id').eq('id', reportId).single();
+    if (reportError) return showToast(`신고를 찾지 못했어요: ${reportError.message}`);
+    const { data: item, error: itemError } = await client.from('items').select('id,image_url').eq('id', report.item_id).maybeSingle();
+    if (itemError || !item) return showToast('대상 게시물이 이미 삭제되었거나 조회할 수 없어요.');
+    if (action === 'hide') {
+      const { error } = await client.from('items').update({ is_hidden: true }).eq('id', item.id);
+      if (error) return showToast(`게시물을 비공개 처리하지 못했어요: ${error.message}`);
+    } else if (action === 'delete') {
+      if (!window.confirm('신고 대상 게시물을 삭제할까요? 삭제 후에는 되돌릴 수 없어요.')) return;
+      const { error } = await client.from('items').delete().eq('id', item.id);
+      if (error) return showToast(`게시물을 삭제하지 못했어요: ${error.message}`);
+      const path = getAnyStoragePath(item.image_url);
+      if (path) {
+        const { error: storageError } = await client.storage.from(BUCKET).remove([path]);
+        if (storageError) showToast(`게시물은 삭제했지만 사진 파일 삭제에 실패했어요: ${storageError.message}`);
+      }
+    } else return;
+    const { error: statusError } = await client.from('reports').update({ status: 'resolved' }).eq('id', reportId);
+    if (statusError) showToast(`게시물 조치는 완료했지만 신고 상태 변경은 실패했어요: ${statusError.message}`);
+    else showToast(action === 'hide' ? '게시물을 비공개 처리하고 신고를 종결했어요.' : '게시물을 삭제하고 신고를 종결했어요.');
+    await loadPosts({ quiet: true });
+    await loadAdminReports();
   }
 
   async function verifyItemAnswer(event) {
@@ -865,9 +1022,10 @@
   function renderMyPost(post) {
     const image = post.imageUrl
       ? `<img class="card-image" src="${escapeHTML(post.imageUrl)}" alt="블러·흑백 처리된 ${escapeHTML(post.title)} 사진" loading="lazy">` : '';
+    const privateSummary = [post.itemColor, post.itemMaterial, ...post.itemTraits].filter(Boolean).join(' · ');
     return `<article class="my-post-card" data-my-post-id="${escapeHTML(post.id)}">
       <div class="card-top"><div class="card-badges">${typeBadge(post)}<span class="kind-badge">${escapeHTML(post.kind)}</span></div><time class="card-date">${prettyDate(post.date)}</time></div>
-      ${image}<h3 class="card-title">${escapeHTML(post.title)}</h3><p class="card-description">${escapeHTML(post.description || '추가 설명이 없습니다.')}</p>
+      ${image}<h3 class="card-title">${escapeHTML(post.title)}</h3>${privateSummary ? `<p class="card-description">${escapeHTML(privateSummary)}</p>` : ''}<p class="card-description">${escapeHTML(post.description || '추가 설명이 없습니다.')}</p>
       <div class="my-post-controls"><label class="sr-only" for="status-${escapeHTML(post.id)}">${escapeHTML(post.title)} 상태</label><select id="status-${escapeHTML(post.id)}" data-status-id="${escapeHTML(post.id)}"><option value="open" ${post.status === 'open' ? 'selected' : ''}>진행 중</option><option value="returned" ${post.status === 'returned' ? 'selected' : ''}>반환 완료</option></select><button type="button" data-edit-id="${escapeHTML(post.id)}">수정</button><button type="button" data-delete-id="${escapeHTML(post.id)}">삭제</button></div>
     </article>`;
   }
@@ -876,21 +1034,23 @@
     if (!session) return openAuth('login');
     myPostList.innerHTML = '<p class="my-post-empty">내 게시물을 불러오는 중이에요.</p>';
     if (!myPostsDialog.open) myPostsDialog.showModal();
-    let { data, error } = await client.from('items')
-      .select(`id,user_id,item_type,status,title,description,category,location,item_date,image_url,verification_question,${guardianAiAvailable ? 'ai_summary,' : ''}created_at`)
-      .eq('user_id', session.user.id).order('created_at', { ascending: false }).limit(500);
-    if (error && guardianAiAvailable && /ai_summary.*does not exist/i.test(error.message)) {
-      guardianAiAvailable = false;
-      ({ data, error } = await client.from('items')
-        .select('id,user_id,item_type,status,title,description,category,location,item_date,image_url,verification_question,created_at')
-        .eq('user_id', session.user.id).order('created_at', { ascending: false }).limit(500));
+    const { byItem: privateByItem, error: detailsError } = await loadOwnedPrivateDetails();
+    if (detailsError) {
+      myPostList.innerHTML = '<p class="my-post-empty">비공개 상세 정보 설정을 적용한 뒤 다시 시도해 주세요.</p>';
+      showToast(`내 비공개 상세 정보를 읽지 못했어요: ${detailsError.message}`);
+      return;
     }
+    const itemIds = [...privateByItem.keys()];
+    const { data, error } = itemIds.length
+      ? await client.from('items').select('id,item_type,status,title,location,image_url,verification_question,created_at')
+        .in('id', itemIds).order('created_at', { ascending: false }).limit(500)
+      : { data: [], error: null };
     if (error) {
       myPostList.innerHTML = '<p class="my-post-empty">내 게시물을 불러오지 못했어요.</p>';
       showToast(`내 게시물을 불러오지 못했어요: ${error.message}`);
       return;
     }
-    const ownPosts = (data || []).map(normalizePost);
+    const ownPosts = (data || []).map((row) => normalizePost(row, privateByItem.get(row.id)));
     myPostList.innerHTML = ownPosts.length
       ? ownPosts.map(renderMyPost).join('')
       : '<p class="my-post-empty">아직 등록한 소식이 없어요.</p>';
@@ -905,6 +1065,14 @@
     return path.startsWith(`${userId}/`) ? path : null;
   }
 
+  function getAnyStoragePath(imageUrl) {
+    if (!imageUrl) return null;
+    const marker = `/storage/v1/object/public/${BUCKET}/`;
+    const index = imageUrl.indexOf(marker);
+    if (index < 0) return null;
+    try { return decodeURIComponent(imageUrl.slice(index + marker.length)); } catch (_) { return null; }
+  }
+
   async function removeOwnImage(imageUrl, userId) {
     const path = getOwnedStoragePath(imageUrl, userId);
     if (!path) return;
@@ -915,7 +1083,7 @@
   async function updateStatus(postId, status) {
     if (!session || !['open', 'returned'].includes(status)) return;
     const { error } = await client.from('items').update({ status })
-      .eq('id', postId).eq('user_id', session.user.id).select('id').single();
+      .eq('id', postId).select('id').single();
     if (error) {
       showToast(`상태를 바꾸지 못했어요: ${error.message}`);
       await loadMyPosts();
@@ -932,7 +1100,7 @@
     if (!post || post.ownerId !== session.user.id) return;
     if (!window.confirm('이 게시물을 삭제할까요?')) return;
     const { error } = await client.from('items').delete()
-      .eq('id', post.id).eq('user_id', session.user.id).select('id').single();
+      .eq('id', post.id).select('id').single();
     if (error) {
       showToast(`게시물을 삭제하지 못했어요: ${error.message}`);
       return;
@@ -1000,32 +1168,30 @@
       uploaded = await uploadImage(file, session.user.id, postId);
       const data = new FormData(form);
       const itemTraits = selectedItemTraits();
+      const itemObjectType = form.elements.kind.selectedOptions[0]?.textContent.trim() || '';
+      const itemCategory = String(data.get('kind'));
       const itemKeywords = form.elements.item_keywords.value.trim() || [
         form.elements.title.value.trim(), form.elements.kind.selectedOptions[0]?.textContent.trim(),
-        form.elements.item_color.value, ...itemTraits
+        form.elements.item_color.value, form.elements.item_material.value.trim(), ...itemTraits
       ].filter(Boolean).join(' ');
-      const itemDescription = composeItemDescription(String(data.get('description') || '').trim(), {
-        objectType: form.elements.kind.selectedOptions[0]?.textContent.trim() || '',
-        color: form.elements.item_color.value,
-        traits: itemTraits,
-        keywords: itemKeywords
+      const { error } = await client.rpc('save_item_post', {
+        p_item_id: postId,
+        p_title: String(data.get('title')).trim(),
+        p_item_category: itemCategory,
+        p_item_object_type: itemObjectType,
+        p_item_color: form.elements.item_color.value,
+        p_item_material: form.elements.item_material.value.trim(),
+        p_item_features: itemTraits,
+        p_item_keywords: itemKeywords,
+        p_description: String(data.get('description') || '').trim(),
+        p_item_date: String(data.get('date')),
+        p_location: String(data.get('place')).trim(),
+        p_image_url: uploaded?.url || previousPost?.imageUrl || null,
+        p_item_type: selectedType,
+        p_status: previousPost?.status || 'open',
+        p_verification_question: verificationQuestion,
+        p_verification_answer: verificationAnswer || null
       });
-      const payload = {
-        title: String(data.get('title')).trim(),
-        description: itemDescription || null,
-        category: String(data.get('kind')),
-        location: String(data.get('place')).trim(),
-        item_date: String(data.get('date')),
-        image_url: uploaded?.url || previousPost?.imageUrl || null,
-        item_type: selectedType,
-        status: previousPost?.status || 'open',
-        verification_question: verificationQuestion
-      };
-      if (!previousPost || verificationAnswer) payload.verification_answer_hash = verificationAnswer;
-      let query = previousPost
-        ? client.from('items').update(payload).eq('id', postId).eq('user_id', session.user.id)
-        : client.from('items').insert({ ...payload, id: postId, user_id: session.user.id });
-      const { error } = await query.select('id').single();
       if (error) throw error;
       if (uploaded && previousPost?.imageUrl) {
         try { await removeOwnImage(previousPost.imageUrl, session.user.id); }
@@ -1043,6 +1209,7 @@
       document.querySelector('#char-count').textContent = '0';
       formSection.hidden = true;
       await loadPosts({ quiet: true });
+      await showItemMatches(postId);
       document.querySelector('#find').scrollIntoView({ behavior: 'smooth' });
       if (myPostsDialog.open) await loadMyPosts();
     } catch (error) {
@@ -1054,6 +1221,45 @@
     } finally {
       submitButton.disabled = false;
     }
+  }
+
+  async function showItemMatches(itemId) {
+    const section = document.querySelector('#matching-candidates');
+    const matchList = document.querySelector('#matching-post-list');
+    if (!section || !matchList || !session) return;
+    const { data, error } = await client.rpc('match_item_candidates', {
+      p_item_id: itemId,
+      p_limit: 5
+    });
+    if (error) {
+      section.hidden = true;
+      if (error.code === 'PGRST202') showToast('자동 매칭 SQL을 Supabase에 적용해야 후보를 찾을 수 있어요.');
+      else showToast(`자동 매칭을 완료하지 못했어요: ${error.message}`);
+      return;
+    }
+    const candidates = data || [];
+    if (!candidates.length) {
+      section.hidden = true;
+      showToast('등록을 마쳤어요. 현재 일치 가능성이 높은 참고 후보가 없어요.');
+      return;
+    }
+    const scores = new Map(candidates.map((candidate) => [candidate.candidate_item_id, candidate.match_score]));
+    const { data: publicItems, error: itemsError } = await client.from('items')
+      .select('id,item_type,status,title,location,image_url,verification_question,created_at')
+      .in('id', [...scores.keys()]);
+    if (itemsError) {
+      section.hidden = true;
+      showToast(`매칭 후보 게시물을 불러오지 못했어요: ${itemsError.message}`);
+      return;
+    }
+    const matches = (publicItems || []).map((row) => ({
+      ...normalizePost(row), matchScore: scores.get(row.id)
+    }));
+    matchList.innerHTML = matches.map(renderCard).join('');
+    section.hidden = matches.length === 0;
+    showToast(matches.length
+      ? `${matches.length}개의 참고 후보를 찾았어요. 소유자가 확인된 결과는 아닙니다.`
+      : '등록을 마쳤어요. 현재 일치 가능성이 높은 참고 후보가 없어요.');
   }
 
   async function submitAuth(event) {
@@ -1095,7 +1301,10 @@
         showToast(accountSuspended ? '계정이 정지된 상태예요.' : '로그인했어요.');
       }
     } catch (error) {
-      showToast(error.message || '인증에 실패했어요. 입력 내용을 확인해 주세요.');
+      const message = error.message === 'Failed to fetch'
+        ? 'Supabase 서버에 연결할 수 없어요. 프로젝트 URL과 네트워크 연결을 확인해 주세요.'
+        : error.message;
+      showToast(message || '인증에 실패했어요. 입력 내용을 확인해 주세요.');
     } finally {
       submit.disabled = false;
     }
@@ -1144,7 +1353,7 @@
   document.querySelector('[name="description"]').addEventListener('input', (event) => {
     document.querySelector('#char-count').textContent = event.target.value.length;
   });
-  ['title', 'kind', 'item_color', 'trait_custom'].forEach((name) => {
+  ['title', 'kind', 'item_color', 'item_material', 'trait_custom'].forEach((name) => {
     form.elements[name].addEventListener(name === 'kind' || name === 'item_color' ? 'change' : 'input', () => updateItemKeywords());
   });
   form.querySelectorAll('input[name="item_trait"]').forEach((input) => input.addEventListener('change', () => updateItemKeywords()));
@@ -1166,6 +1375,11 @@
     accountMenuOpen = false;
     syncAccountControls();
     void loadMyPosts();
+  });
+  document.querySelector('#open-admin-reports')?.addEventListener('click', () => {
+    accountMenuOpen = false;
+    syncAccountControls();
+    void loadAdminReports();
   });
   document.querySelector('#sign-out').addEventListener('click', async () => {
     accountMenuOpen = false;
@@ -1194,7 +1408,15 @@
     }
     const guardianButton = event.target.closest('[data-guardian-ai]');
     if (guardianButton) void generateGuardianSummary(guardianButton.dataset.guardianAi);
+    const reportButton = event.target.closest('[data-report-id]');
+    if (reportButton) openReport(reportButton.dataset.reportId);
   });
+  reportForm?.addEventListener('submit', prepareReportConfirmation);
+  document.querySelector('#report-back')?.addEventListener('click', () => {
+    document.querySelector('#report-confirm-step').hidden = true;
+    document.querySelector('#report-input-step').hidden = false;
+  });
+  document.querySelector('#report-confirm')?.addEventListener('click', () => void submitItemReport());
   document.querySelector('#detail-content').addEventListener('submit', (event) => {
     if (event.target.matches('#claim-answer-form')) void verifyItemAnswer(event);
   });
@@ -1211,6 +1433,14 @@
   myPostList.addEventListener('change', (event) => {
     const select = event.target.closest('[data-status-id]');
     if (select) void updateStatus(select.dataset.statusId, select.value);
+  });
+  adminReportList?.addEventListener('click', (event) => {
+    const card = event.target.closest('[data-admin-report]');
+    if (!card || !isAdmin) return;
+    const status = event.target.closest('[data-report-status]');
+    if (status) return void updateReportStatus(card.dataset.adminReport, status.dataset.reportStatus);
+    if (event.target.closest('[data-report-hide]')) return void moderateReportedItem(card.dataset.adminReport, 'hide');
+    if (event.target.closest('[data-report-delete]')) return void moderateReportedItem(card.dataset.adminReport, 'delete');
   });
 
   document.addEventListener('keydown', (event) => {
