@@ -50,6 +50,12 @@
     return ({ pending: '미확인', reviewing: '확인 중', resolved: '처리 완료' })[status] || status;
   }
 
+  function rpcErrorText(section, error) {
+    return error?.code === 'PGRST202'
+      ? '관리자 기능 SQL이 아직 적용되지 않았어요. supabase/admin_console.sql을 실행해 주세요.'
+      : `${section}을 불러오지 못했어요: ${error?.message || '알 수 없는 오류'}`;
+  }
+
   function setAccessState(message) {
     state.textContent = message;
     state.hidden = false;
@@ -168,7 +174,7 @@
     cards.hidden = true;
     const { data, error } = await client.rpc('admin_dashboard_summary');
     if (error) {
-      stateNode.textContent = `현황을 불러오지 못했어요: ${error.message}`;
+      stateNode.textContent = rpcErrorText('현황', error);
       return;
     }
     const summary = Array.isArray(data) ? data[0] : data;
@@ -224,7 +230,7 @@
     listNode.hidden = true;
     const { data, error } = await client.rpc('admin_list_posts', { p_limit: 300 });
     if (error) {
-      stateNode.textContent = `게시글을 불러오지 못했어요: ${error.message}`;
+      stateNode.textContent = rpcErrorText('게시글', error);
       return;
     }
     postRows = data || [];
@@ -264,7 +270,7 @@
     listNode.hidden = true;
     const { data, error } = await client.rpc('admin_list_verification_attempts', { p_limit: 200 });
     if (error) {
-      stateNode.textContent = `확인 시도를 불러오지 못했어요: ${error.message}`;
+      stateNode.textContent = rpcErrorText('확인 시도', error);
       return;
     }
     const attempts = data || [];
@@ -315,7 +321,7 @@
     listNode.hidden = true;
     const { data, error } = await client.rpc('admin_list_members', { p_limit: 300 });
     if (error) {
-      stateNode.textContent = `회원을 불러오지 못했어요: ${error.message}`;
+      stateNode.textContent = rpcErrorText('회원 목록', error);
       return;
     }
     memberRows = data || [];
@@ -346,7 +352,7 @@
     listNode.hidden = true;
     const { data, error } = await client.rpc('admin_statistics', { p_months: 12 });
     if (error) {
-      stateNode.textContent = `통계를 불러오지 못했어요: ${error.message}`;
+      stateNode.textContent = rpcErrorText('통계', error);
       return;
     }
     const rows = data || [];
