@@ -57,8 +57,6 @@
   const authForm = document.querySelector('#auth-form');
   const reportForm = document.querySelector('#report-submit-form');
   const myPostList = document.querySelector('#my-post-list');
-  const adminReportList = document.querySelector('#admin-report-list');
-  const adminReportsDialog = document.querySelector('#admin-reports-dialog');
   const dateField = document.querySelector('[name="date"]');
 
   const escapeHTML = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
@@ -919,73 +917,6 @@
     }
   }
 
-  async function loadAdminReports() {
-    if (!session || !isAdmin || !adminReportList || !adminReportsDialog) return;
-    adminReportList.innerHTML = '<p class="my-post-empty">신고를 불러오는 중이에요.</p>';
-    if (!adminReportsDialog.open) adminReportsDialog.showModal();
-    const { data: reports, error } = await client.from('reports')
-      .select('id,reporter_id,item_id,reason,description,status,created_at')
-      .order('created_at', { ascending: false }).limit(200);
-    if (error) {
-      adminReportList.innerHTML = '<p class="my-post-empty">신고를 불러오지 못했어요.</p>';
-      showToast(`신고를 불러오지 못했어요: ${error.message}`);
-      return;
-    }
-    const itemIds = [...new Set((reports || []).map((report) => report.item_id))];
-    const { data: items, error: itemError } = itemIds.length
-      ? await client.from('items').select('id,title,item_type').in('id', itemIds)
-      : { data: [], error: null };
-    if (itemError) {
-      adminReportList.innerHTML = '<p class="my-post-empty">대상 게시물을 불러오지 못했어요.</p>';
-      showToast(`게시물을 불러오지 못했어요: ${itemError.message}`);
-      return;
-    }
-    const itemById = new Map((items || []).map((item) => [item.id, item]));
-    adminReportList.innerHTML = reports?.length ? reports.map((report) => {
-      const item = itemById.get(report.item_id);
-      const canAct = Boolean(item);
-      return `<article class="my-post-card admin-report-card" data-admin-report="${escapeHTML(report.id)}">
-        <div class="card-top"><div class="card-badges"><span class="kind-badge">${escapeHTML(REPORT_REASONS[report.reason] || report.reason)}</span><span class="kind-badge">${escapeHTML(report.status)}</span></div><time class="card-date">${prettyDate(report.created_at)}</time></div>
-        <h3 class="card-title">${escapeHTML(item?.title || '삭제된 게시물')}</h3><p class="card-description">${escapeHTML(report.description || '상세 내용 없음')}</p>
-        <div class="my-post-controls">${report.status !== 'reviewing' ? `<button type="button" data-report-status="reviewing">확인 중</button>` : ''}${report.status !== 'resolved' ? `<button type="button" data-report-status="resolved">문제 없음 · 종결</button>` : ''}${canAct ? '<button type="button" data-report-hide>비공개</button>' : ''}${canAct ? '<button type="button" data-report-delete>게시물 삭제</button>' : ''}</div>
-      </article>`;
-    }).join('') : '<p class="my-post-empty">접수된 신고가 없어요.</p>';
-  }
-
-  async function updateReportStatus(reportId, status) {
-    if (!isAdmin || !['reviewing', 'resolved'].includes(status)) return;
-    const { error } = await client.from('reports').update({ status }).eq('id', reportId);
-    if (error) return showToast(`신고 상태를 변경하지 못했어요: ${error.message}`);
-    showToast(status === 'resolved' ? '신고를 종결했어요.' : '확인 중으로 변경했어요.');
-    await loadAdminReports();
-  }
-
-  async function moderateReportedItem(reportId, action) {
-    if (!isAdmin) return;
-    const { data: report, error: reportError } = await client.from('reports').select('item_id').eq('id', reportId).single();
-    if (reportError) return showToast(`신고를 찾지 못했어요: ${reportError.message}`);
-    const { data: item, error: itemError } = await client.from('items').select('id,image_url').eq('id', report.item_id).maybeSingle();
-    if (itemError || !item) return showToast('대상 게시물이 이미 삭제되었거나 조회할 수 없어요.');
-    if (action === 'hide') {
-      const { error } = await client.from('items').update({ is_hidden: true }).eq('id', item.id);
-      if (error) return showToast(`게시물을 비공개 처리하지 못했어요: ${error.message}`);
-    } else if (action === 'delete') {
-      if (!window.confirm('신고 대상 게시물을 삭제할까요? 삭제 후에는 되돌릴 수 없어요.')) return;
-      const { error } = await client.from('items').delete().eq('id', item.id);
-      if (error) return showToast(`게시물을 삭제하지 못했어요: ${error.message}`);
-      const path = getAnyStoragePath(item.image_url);
-      if (path) {
-        const { error: storageError } = await client.storage.from(BUCKET).remove([path]);
-        if (storageError) showToast(`게시물은 삭제했지만 사진 파일 삭제에 실패했어요: ${storageError.message}`);
-      }
-    } else return;
-    const { error: statusError } = await client.from('reports').update({ status: 'resolved' }).eq('id', reportId);
-    if (statusError) showToast(`게시물 조치는 완료했지만 신고 상태 변경은 실패했어요: ${statusError.message}`);
-    else showToast(action === 'hide' ? '게시물을 비공개 처리하고 신고를 종결했어요.' : '게시물을 삭제하고 신고를 종결했어요.');
-    await loadPosts({ quiet: true });
-    await loadAdminReports();
-  }
-
   async function verifyItemAnswer(event) {
     event.preventDefault();
     const answerForm = event.target.closest('#claim-answer-form');
@@ -1380,11 +1311,6 @@
     syncAccountControls();
     void loadMyPosts();
   });
-  document.querySelector('#open-admin-reports')?.addEventListener('click', () => {
-    accountMenuOpen = false;
-    syncAccountControls();
-    void loadAdminReports();
-  });
   document.querySelector('#sign-out').addEventListener('click', async () => {
     accountMenuOpen = false;
     syncAccountControls();
@@ -1438,14 +1364,7 @@
     const select = event.target.closest('[data-status-id]');
     if (select) void updateStatus(select.dataset.statusId, select.value);
   });
-  adminReportList?.addEventListener('click', (event) => {
-    const card = event.target.closest('[data-admin-report]');
-    if (!card || !isAdmin) return;
-    const status = event.target.closest('[data-report-status]');
-    if (status) return void updateReportStatus(card.dataset.adminReport, status.dataset.reportStatus);
-    if (event.target.closest('[data-report-hide]')) return void moderateReportedItem(card.dataset.adminReport, 'hide');
-    if (event.target.closest('[data-report-delete]')) return void moderateReportedItem(card.dataset.adminReport, 'delete');
-  });
+
 
   document.addEventListener('keydown', (event) => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {

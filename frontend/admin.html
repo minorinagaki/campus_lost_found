@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f4ec">
+  <title>신고 관리 — CAMPUS BOARD</title>
+  <link rel="stylesheet" href="style.css?v=admin-page-1">
+  <link rel="stylesheet" href="features.css?v=admin-page-1">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
+  <script src="supabase-config.js" defer></script>
+  <script src="admin.js?v=admin-page-1" defer></script>
+</head>
+<body>
+  <header class="topbar admin-topbar">
+    <a class="brand" href="index.html" aria-label="CAMPUS BOARD로 돌아가기">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span><strong>다시, 너에게</strong><small>CAMPUS BOARD · ADMIN</small></span>
+    </a>
+    <a class="button button-outline" href="index.html">사이트로 돌아가기</a>
+  </header>
+
+  <main class="section-wrap admin-page">
+    <section class="admin-page-heading">
+      <p class="eyebrow"><span class="eyebrow-dot"></span> CAMPUS MODERATION</p>
+      <h1>신고 관리<span class="heading-period">.</span></h1>
+      <p class="section-intro">접수된 신고 사유와 상세 내용을 확인하고 게시물 조치를 관리합니다. 신고 정보는 관리자에게만 표시됩니다.</p>
+    </section>
+
+    <div class="admin-page-toolbar">
+      <div class="admin-page-filters">
+        <label class="sr-only" for="report-status-filter">신고 상태</label>
+        <select id="report-status-filter">
+          <option value="all">전체 상태</option>
+          <option value="pending">미확인</option>
+          <option value="reviewing">확인 중</option>
+          <option value="resolved">처리 완료</option>
+        </select>
+        <span id="report-count" aria-live="polite">신고를 불러오는 중이에요.</span>
+      </div>
+      <button class="button button-outline" id="refresh-reports" type="button">새로고침</button>
+    </div>
+
+    <p class="admin-page-state" id="admin-page-state" role="status" aria-live="polite">관리자 권한을 확인하고 있어요.</p>
+    <div class="my-post-list" id="admin-report-list" aria-live="polite" hidden></div>
+  </main>
+
+  <div class="toast" id="admin-toast" role="status" aria-live="polite"></div>
+  <footer class="footer"><a class="brand footer-brand" href="index.html"><span class="brand-mark" aria-hidden="true"></span><span><strong>다시, 너에게</strong><small>이화여대 캠퍼스 분실물 안내</small></span></a><p>서로의 하루를 이어주는 작은 캠퍼스 보드.</p><span>SUPABASE · RLS</span></footer>
+</body>
+</html>

@@ -6,11 +6,11 @@
   <meta name="theme-color" content="#f7f4ec">
   <meta name="description" content="이화여대 캠퍼스에서 분실물과 습득물을 공유하고 주인을 찾아주는 CAMPUS BOARD입니다.">
   <title>잃어버린 물건, 함께 찾아요 — 이화여대 분실물 찾기</title>
-  <link rel="stylesheet" href="style.css?v=privacy-photo-mono-8">
-  <link rel="stylesheet" href="features.css?v=private-match-1">
+  <link rel="stylesheet" href="style.css?v=admin-page-1">
+  <link rel="stylesheet" href="features.css?v=admin-page-1">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
   <script src="supabase-config.js" defer></script>
-  <script src="app.js?v=private-match-3" defer></script>
+  <script src="app.js?v=admin-page-1" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">본문으로 건너뛰기</a>
@@ -27,7 +27,7 @@
       <button class="account-button account-primary" id="account-menu-button" type="button" aria-controls="account-menu" aria-expanded="false" hidden>내 계정</button>
       <div class="account-menu" id="account-menu" hidden>
         <button id="open-my-posts" type="button">내 게시물</button>
-        <button id="open-admin-reports" type="button" hidden>신고 관리</button>
+        <a id="open-admin-reports" href="admin.html" hidden>신고 관리</a>
         <button id="sign-out" type="button">로그아웃</button>
       </div>
     </div>
@@ -144,9 +144,6 @@
   </dialog>
   <dialog class="site-dialog site-dialog-wide" id="my-posts-dialog" aria-labelledby="my-posts-title">
     <div class="dialog-panel"><div class="dialog-heading"><div><p class="eyebrow"><span class="eyebrow-dot"></span> MY CAMPUS NOTES</p><h2 id="my-posts-title">내 게시물<span class="heading-period">.</span></h2></div><button class="close-form" type="button" data-close-dialog aria-label="닫기">×</button></div><p class="section-intro">내가 등록한 소식을 확인하고 수정할 수 있어요.</p><div class="my-post-list" id="my-post-list" aria-live="polite"></div></div>
-  </dialog>
-  <dialog class="site-dialog site-dialog-wide" id="admin-reports-dialog" aria-labelledby="admin-reports-title">
-    <div class="dialog-panel"><div class="dialog-heading"><div><p class="eyebrow"><span class="eyebrow-dot"></span> CAMPUS MODERATION</p><h2 id="admin-reports-title">신고 관리<span class="heading-period">.</span></h2></div><button class="close-form" type="button" data-close-dialog aria-label="닫기">×</button></div><p class="section-intro">신고 내용은 관리자에게만 표시됩니다. 게시물 조치는 데이터베이스 권한으로 확인됩니다.</p><div class="my-post-list" id="admin-report-list" aria-live="polite"></div></div>
   </dialog>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <footer class="footer"><a class="brand footer-brand" href="#top"><span class="brand-mark" aria-hidden="true"></span><span><strong>다시, 너에게</strong><small>이화여대 캠퍼스 분실물 안내</small></span></a><p>서로의 하루를 이어주는 작은 캠퍼스 보드.</p><span id="connection-status">CAMPUS BOARD</span></footer>

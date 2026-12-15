@@ -21,8 +21,8 @@
 .account-button[hidden]{display:none}
 .account-menu{position:absolute;z-index:12;right:0;top:calc(100% + 8px);min-width:130px;padding:5px;background:var(--white);border:1px solid #dcded2;border-radius:3px;box-shadow:0 8px 24px #26352c1a}
 .account-menu[hidden]{display:none}
-.account-menu button{display:block;width:100%;border:0;background:transparent;text-align:left;padding:10px 11px;color:var(--ink);font-size:10px;cursor:pointer}
-.account-menu button:hover{background:#eceee4;color:var(--green)}
+.account-menu button,.account-menu a{display:block;width:100%;border:0;background:transparent;text-align:left;padding:10px 11px;color:var(--ink);font-size:10px;cursor:pointer}
+.account-menu button:hover,.account-menu a:hover{background:#eceee4;color:var(--green)}
 .card-title-button{display:block;width:100%;padding:0;border:0;background:transparent;text-align:left;color:inherit;cursor:pointer}
 .card-title-button:hover{color:var(--green)}
 .card-image{display:block;width:100%;max-height:190px;object-fit:cover;margin-top:13px;border:1px solid #e6e5db;border-radius:2px}
